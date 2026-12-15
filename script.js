@@ -4,47 +4,12 @@ const appLanguage = UiMessages.language;
 const translateUi = UiMessages.t;
 
 const TabLoader = {
-  cache: new Map(),
-  loadingTabs: new Set(),
-
-  // タブHTMLを読み込み（キャッシュあり）
   async load(tabId) {
-    const cacheKey = `${appLanguage}:${tabId}`;
-    // キャッシュにあればそれを返す
-    if (this.cache.has(cacheKey)) {
-      return this.cache.get(cacheKey);
-    }
-
-    // 既に読み込み中なら待機
-    if (this.loadingTabs.has(cacheKey)) {
-      return new Promise((resolve) => {
-        const checkCache = setInterval(() => {
-          if (this.cache.has(cacheKey)) {
-            clearInterval(checkCache);
-            resolve(this.cache.get(cacheKey));
-          }
-        }, 50);
-      });
-    }
-
-    this.loadingTabs.add(cacheKey);
-
-    try {
-      const tabFileName = this.getTabFileName(tabId);
-      const directory = appLanguage === 'en' ? 'tabs/en' : 'tabs';
-      const response = await fetch(`${directory}/${tabFileName}`);
-      if (!response.ok) {
-        throw new Error(`Failed to load tab: ${tabFileName}`);
-      }
-      const html = await response.text();
-      this.cache.set(cacheKey, html);
-      return html;
-    } catch (error) {
-      console.error(`Error loading ${tabId}:`, error);
-      return `<p class="error">${translateUi('loadError')}</p>`;
-    } finally {
-      this.loadingTabs.delete(cacheKey);
-    }
+    const tabFileName = this.getTabFileName(tabId);
+    const directory = appLanguage === 'en' ? 'tabs/en' : 'tabs';
+    const response = await fetch(`${directory}/${tabFileName}`);
+    if (!response.ok) throw new Error(`Failed to load tab: ${tabFileName}`);
+    return response.text();
   },
 
   // タブIDからファイル名を取得
@@ -64,16 +29,21 @@ const TabLoader = {
 
   // タブをコンテナにレンダリング
   async renderTab(tabId, container) {
-    // 既に読み込み済みならスキップ
-    if (container.getAttribute('data-loaded') === 'true') {
-      return;
-    }
+    // 読み込み中の再選択は無視し、成功したDOMは入力状態ごと再利用する。
+    if (container.getAttribute('data-loaded') === 'true' || container.hasAttribute('aria-busy')) return;
+    container.setAttribute('aria-busy', 'true');
 
     // ローディング表示
     container.innerHTML = `<div class="tab-loading"><div class="loading-spinner"></div><p>${translateUi('loading')}</p></div>`;
 
-    const html = await this.load(tabId);
-    container.innerHTML = html;
+    try {
+      container.innerHTML = await this.load(tabId);
+    } catch {
+      container.innerHTML = `<p class="error" role="alert">${translateUi('loadError')}</p>`;
+      return;
+    } finally {
+      container.removeAttribute('aria-busy');
+    }
     container.setAttribute('data-loaded', 'true');
 
     // タブ固有のコンポーネントを初期化
@@ -576,9 +546,9 @@ function initializeTabs() {
       content.hidden = !selected;
     });
 
-    await TabLoader.renderTab(targetTab, targetContent);
     if (moveFocus) button.focus();
     button.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    await TabLoader.renderTab(targetTab, targetContent);
   }
 
   tabButtons.forEach((button, index) => {
