@@ -88,3 +88,27 @@ test('色覚シミュレーションの限界と非色覚的な手がかりを�
   assert.match(tab8, /形＋文字＋色/);
   assert.match(tab8, /近似表示後の比率は、WCAGの合否ではなく/);
 });
+
+test('failed tab loads can be retried and concurrent loads initialize components only once', async () => {
+  const source = fs.readFileSync(path.join(root, 'script.js'), 'utf8');
+  const loader = source.slice(source.indexOf('const TabLoader'), source.indexOf('\n};') + 3);
+  let requests = 0, initialized = 0;
+  const tabs = require('node:vm').runInNewContext(loader + ' TabLoader;', {
+    appLanguage: 'en', translateUi: key => key,
+    fetch: async () => ({ ok: ++requests > 1, text: async () => 'loaded' })
+  });
+  tabs.initializeTabComponents = () => { initialized++; };
+  const attrs = new Map();
+  const panel = {
+    setAttribute: (k, v) => attrs.set(k, v), getAttribute: k => attrs.get(k),
+    hasAttribute: k => attrs.has(k), removeAttribute: k => attrs.delete(k)
+  };
+  await tabs.renderTab('tab2', panel);
+  assert.match(panel.innerHTML, /loadError/);
+  assert.equal(initialized, 0);
+  await Promise.all([tabs.renderTab('tab2', panel), tabs.renderTab('tab2', panel)]);
+  await tabs.renderTab('tab2', panel);
+  assert.equal(requests, 2);
+  assert.equal(initialized, 1);
+  assert.equal(panel.innerHTML, 'loaded');
+});
